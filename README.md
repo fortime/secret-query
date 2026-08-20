@@ -31,7 +31,7 @@ secret-query open-session -- sh -c 'secret-query lookup service github'
 
 While the command is running, the CLI sends an authenticated keep-alive every 30 seconds so the daemon does not expire the session due to inactivity.
 
-The Unix socket is created at `$XDG_RUNTIME_DIR/secret-query.sock`, or `/tmp/secret-query-$UID.sock` if `XDG_RUNTIME_DIR` is unset. You can also specify the sock by `SECRET_QUERY_SOCK`.
+The Unix socket is created at `$XDG_RUNTIME_DIR/secret-query.sock`, or `/tmp/secret-query-$UID.sock` if `XDG_RUNTIME_DIR` is unset. You can also specify the socket with `SECRET_QUERY_SOCK`.
 
 ## Build and install
 
