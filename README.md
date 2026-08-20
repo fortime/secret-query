@@ -42,3 +42,19 @@ secret-query clear-session
 ```
 
 The Unix socket is created at `$XDG_RUNTIME_DIR/secret-query.sock`, or `/tmp/secret-query-$UID.sock` if `XDG_RUNTIME_DIR` is unset.
+
+## Build and install
+
+The CMake wrapper builds the Rust binaries in release mode and installs them
+along with a systemd user unit:
+
+```sh
+cmake -S . -B build"
+cmake --build build
+cmake --install build
+systemctl --user daemon-reload
+systemctl --user enable --now secret-queryd.service
+```
+
+The daemon is installed as a user service because it needs access to the
+desktop Secret Service D-Bus session and the user's runtime directory.

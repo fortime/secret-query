@@ -1,0 +1,44 @@
+# Maintainer: fortime <palfortime@gmail.com>
+
+_pkgbase=secret-query
+pkgbase=secret-query-git
+pkgname=secret-query-git
+_pkgver=0.1.0
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A session-aware Secret Service query cli. It provides a persistent session across multiple invocations of secret-query, allowing Secret Service implementations to retain per-D-Bus-connection authorization. In the meantime, it uses client-server architecture to provide remote secret query.'
+url='https://github.com/fortime/secret-query'
+source=("git+https://github.com/fortime/secret-query")
+arch=('x86_64')
+license=('MIT')
+makedepends=('cargo' 'git' 'cmake')
+# Disable lto in `makepkg`, otherwise, aws_lc can't be built
+options=(!lto)
+depends=()
+optdepends=()
+sha256sums=(SKIP)
+
+pkgver() {
+  cd "$srcdir/$_pkgbase"
+  git describe --long --tags | sed 's/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+prepare() {
+  cd "$_pkgbase"
+  # We use a patched iced_layershell, so we can't use --offline
+  #cargo fetch --offline --target "$(rustc -vV | sed -n 's|host: ||p')"
+  cargo fetch --target "$(rustc -vV | sed -n 's|host: ||p')"
+}
+
+build() {
+  cmake \
+      -D CMAKE_INSTALL_PREFIX=/usr \
+      -D DBUS_CONFIG_PARENT_DIR=/usr/share \
+      -B "${srcdir}/build-${_pkgver}" \
+      -S "$srcdir/$_pkgbase"
+  cmake --build "${srcdir}/build-${_pkgver}"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "${srcdir}/build-${_pkgver}"
+}
