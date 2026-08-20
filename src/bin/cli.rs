@@ -5,6 +5,7 @@ use secret_query::{
     client::Client,
     crypto::SecretString,
     keyring::{self, CachedSession},
+    socket,
 };
 use std::{
     env,
@@ -87,8 +88,10 @@ fn run_session_command(session: &CachedSession, command: Vec<String>) -> Result<
     };
 
     let program = argv.remove(0);
+    let socket_path = socket::socket_path();
     let mut child = ProcessCommand::new(&program)
         .args(argv)
+        .env("SECRET_QUERY_SOCK", socket_path.as_os_str())
         .spawn()
         .with_context(|| format!("failed to run session command {program}"))?;
 
