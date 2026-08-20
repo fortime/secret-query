@@ -10,19 +10,42 @@ pub type SessionId = Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientHelloRequest {
+    #[serde(with = "crate::serde::base64_bytes_32")]
     pub public_key: [u8; 32],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenSessionResponse {
     pub session_id: SessionId,
+    #[serde(with = "crate::serde::base64_bytes_32")]
     pub server_public_key: [u8; 32],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedMessage {
+    #[serde(with = "crate::serde::base64_bytes_12")]
     pub nonce: [u8; 12],
+    #[serde(with = "crate::serde::base64_bytes")]
     pub ciphertext: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_fields_use_base64_json_strings() {
+        let request = Request::new(RequestBody::OpenSession {
+            hello: ClientHelloRequest {
+                public_key: [7_u8; 32],
+            },
+        });
+        let json = serde_json::to_string(&request).unwrap();
+
+        assert!(json.contains("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="));
+        assert!(!json.contains("[7,7,7"));
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap().version(), 1);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

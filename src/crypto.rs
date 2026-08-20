@@ -109,7 +109,7 @@ impl SharedKey {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[repr(transparent)]
-pub struct Secret(Vec<u8>);
+pub struct Secret(#[serde(with = "crate::serde::base64_bytes")] Vec<u8>);
 
 impl Secret {
     pub fn data(&self) -> &[u8] {
