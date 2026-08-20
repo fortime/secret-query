@@ -10,6 +10,10 @@ use std::{
 const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 
 pub fn socket_path() -> PathBuf {
+    if let Ok(path) = env::var("SECRET_QUERY_SOCK") {
+        return PathBuf::from(path);
+    }
+
     if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
         return PathBuf::from(runtime_dir).join("secret-query.sock");
     }
