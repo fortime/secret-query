@@ -1,7 +1,7 @@
 use anyhow::{Error, Result};
 
 use crate::{
-    crypto::{KeyPair, Secret},
+    crypto::{self, KeyPair, Secret},
     keyring::{self, CachedSession},
     protocol::{
         ClientHelloRequest, ErrorCode, PlainRequest, PlainResponse, Request, RequestBody, Response,
@@ -33,7 +33,7 @@ impl Client {
             &mut stream,
             &Request::new(RequestBody::OpenSession {
                 hello: ClientHelloRequest {
-                    public_key: key_pair.public_bytes(),
+                    public_key: *key_pair.public_bytes(),
                 },
             }),
         )?;
@@ -44,7 +44,14 @@ impl Client {
             other => anyhow::bail!("unexpected daemon response to OpenSession: {other:?}"),
         };
 
-        keyring::save_session(session.session_id, &key_pair, session.server_public_key)?;
+        println!(
+            "New session opened:\nid: {}\nclient: {}\nserver: {}\n",
+            session.session_id,
+            key_pair.public_key_fingerprint(),
+            crypto::public_key_fingerprint(&session.server_public_key)
+        );
+
+        keyring::save_session(session.session_id, &key_pair, &session.server_public_key)?;
         Ok(CachedSession::new(
             session.session_id,
             key_pair,

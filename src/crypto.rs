@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use hkdf::Hkdf;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::protocol::EncryptedMessage;
@@ -32,16 +32,20 @@ impl KeyPair {
         Self { private, public }
     }
 
-    pub fn private_bytes(&self) -> [u8; 32] {
-        self.private.to_bytes()
+    pub fn private_bytes(&self) -> &[u8; 32] {
+        self.private.as_bytes()
     }
 
-    pub fn public_bytes(&self) -> [u8; 32] {
-        self.public.to_bytes()
+    pub fn public_bytes(&self) -> &[u8; 32] {
+        self.public.as_bytes()
     }
 
-    pub fn shared_key(&self, peer_public: [u8; 32]) -> Result<SharedKey> {
-        let peer = PublicKey::from(peer_public);
+    pub fn public_key_fingerprint(&self) -> String {
+        public_key_fingerprint(self.public_bytes())
+    }
+
+    pub fn shared_key(&self, peer_public: &[u8; 32]) -> Result<SharedKey> {
+        let peer = PublicKey::from(*peer_public);
         let shared = self.private.diffie_hellman(&peer);
         let hk = Hkdf::<Sha256>::new(Some(b"secret-query v1"), shared.as_bytes());
         let mut key = [0_u8; 32];
@@ -49,6 +53,10 @@ impl KeyPair {
             .map_err(|_| anyhow::anyhow!("failed to derive session key"))?;
         Ok(SharedKey(key))
     }
+}
+
+pub fn public_key_fingerprint(public_key: &[u8; 32]) -> String {
+    format!("SHA256:{}", hex::encode(Sha256::digest(public_key)))
 }
 
 #[derive(Debug, Clone)]
@@ -173,5 +181,15 @@ mod tests {
         let decrypted: PlainRequest = server_key.decrypt(&encrypted).unwrap();
 
         assert!(matches!(decrypted, PlainRequest::Lookup { .. }));
+    }
+
+    #[test]
+    fn public_key_fingerprint_is_stable() {
+        let public_key = [7_u8; 32];
+
+        assert_eq!(
+            public_key_fingerprint(&public_key),
+            "SHA256:4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0"
+        );
     }
 }

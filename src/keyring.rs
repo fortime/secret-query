@@ -32,7 +32,7 @@ impl CachedSession {
     pub fn new_request(&self, req: &PlainRequest) -> Result<(Request, SharedKey)> {
         let shared_key = self
             .key_pair
-            .shared_key(self.server_public_key)
+            .shared_key(&self.server_public_key)
             .context("failed to derive session key")?;
         let message = shared_key.encrypt(req)?;
         Ok((
@@ -85,17 +85,17 @@ pub fn load_session() -> Result<Option<CachedSession>> {
 pub fn save_session(
     session_id: SessionId,
     key_pair: &KeyPair,
-    server_public_key: [u8; 32],
+    server_public_key: &[u8; 32],
 ) -> Result<()> {
     write_user_key(KEY_SESSION_ID, session_id.to_string().as_bytes())?;
     let private = PrivateKeyRecord {
-        private_key: key_pair.private_bytes(),
+        private_key: *key_pair.private_bytes(),
     };
     write_user_key(
         KEY_PRIVATE_KEY,
         &serde_json::to_vec(&private).context("failed to serialize private key")?,
     )?;
-    write_user_key(KEY_SERVER_PUBLIC_KEY, &server_public_key)?;
+    write_user_key(KEY_SERVER_PUBLIC_KEY, server_public_key)?;
     Ok(())
 }
 

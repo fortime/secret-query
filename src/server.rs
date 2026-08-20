@@ -9,7 +9,7 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    crypto::{KeyPair, SharedKey},
+    crypto::{self, KeyPair, SharedKey},
     protocol::{
         ErrorCode, OpenSessionResponse, PROTOCOL_VERSION, PlainRequest, PlainResponse, Request,
         RequestBody, Response, ResponseBody, SessionId,
@@ -94,14 +94,21 @@ impl Server {
         match request.body() {
             RequestBody::OpenSession { hello } => {
                 let key_pair = KeyPair::generate();
-                let shared_key = key_pair.shared_key(hello.public_key)?;
+                let shared_key = key_pair.shared_key(&hello.public_key)?;
                 let secret_service = SecretServiceSession::connect()?;
                 let session_id = Uuid::new_v4();
 
                 let session = OpenSessionResponse {
                     session_id,
-                    server_public_key: key_pair.public_bytes(),
+                    server_public_key: *key_pair.public_bytes(),
                 };
+
+                tracing::info!(
+                    session_id = %session.session_id,
+                    client = %crypto::public_key_fingerprint(&hello.public_key),
+                    server = %key_pair.public_key_fingerprint(),
+                    "established secret-query session"
+                );
 
                 self.sessions.lock().unwrap().insert(
                     session_id,
