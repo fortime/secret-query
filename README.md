@@ -21,7 +21,7 @@ It will open a transient session if there is no opened session. To create a sess
 secret-query open-session
 ```
 
-When a session is opened, both the client and daemon log SHA-256 fingerprints for the client and server public keys. Compare the two sides' fingerprints to detect an unexpected key exchange or man-in-the-middle proxy.
+When a session is opened, `secret-queryd` emits an `OpenSessionRequested` signal on the session D-Bus. The desktop UI shows the SHA-256 fingerprint of the client public key, then calls the daemon's `ConfirmOpenSession` D-Bus method with the user decision. The daemon refuses requests that are denied or not confirmed within five minutes. The GUI is a separate `secret-queryd-gui` executable, leaving it ready to grow into a session-management UI.
 
 By default this runs `$SHELL`, falling back to `/bin/sh`. You can also run a specific command inside the session:
 
@@ -44,3 +44,6 @@ cmake --install build
 systemctl --user daemon-reload
 systemctl --user enable --now secret-queryd.service
 ```
+
+`secret-queryd.service` starts `secret-queryd-gui.service` automatically. To run
+the programs manually, start `secret-queryd-gui` before `secret-queryd`.

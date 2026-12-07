@@ -15,6 +15,7 @@ add_custom_target(secret-query-build ALL
     BYPRODUCTS
         "${CARGO_RELEASE_DIR}/secret-query"
         "${CARGO_RELEASE_DIR}/secret-queryd"
+        "${CARGO_RELEASE_DIR}/secret-queryd-gui"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     USES_TERMINAL
     VERBATIM
@@ -39,8 +40,15 @@ configure_file(
     @ONLY
 )
 
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/pkg/lib/systemd/user/secret-queryd-gui.service.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/secret-queryd-gui.service"
+    @ONLY
+)
+
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/secret-queryd.service"
+    "${CMAKE_CURRENT_BINARY_DIR}/secret-queryd-gui.service"
     DESTINATION "${SECRET_QUERY_SYSTEMD_USER_DIR}"
 )
 

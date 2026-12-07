@@ -11,13 +11,15 @@ struct Args {
     session_ttl: u64,
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
 
     let args = Args::parse();
     let server = Server::new(ServerConfig {
         session_ttl: Duration::from_secs(args.session_ttl),
-    });
+    })
+    .await?;
 
-    server.run()
+    server.run().await
 }

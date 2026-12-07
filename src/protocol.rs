@@ -1,147 +1,53 @@
-use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use anyhow::{Context, Result, bail};
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::UnixStream,
+};
 
-use crate::crypto::Secret;
+pub mod server;
+pub mod server_controller;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 
-pub type SessionId = Uuid;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClientHelloRequest {
-    #[serde(with = "crate::serde::base64_bytes_32")]
-    pub public_key: [u8; 32],
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpenSessionResponse {
-    pub session_id: SessionId,
-    #[serde(with = "crate::serde::base64_bytes_32")]
-    pub server_public_key: [u8; 32],
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EncryptedMessage {
-    #[serde(with = "crate::serde::base64_bytes_12")]
-    pub nonce: [u8; 12],
-    #[serde(with = "crate::serde::base64_bytes")]
-    pub ciphertext: Vec<u8>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn byte_fields_use_base64_json_strings() {
-        let request = Request::new(RequestBody::OpenSession {
-            hello: ClientHelloRequest {
-                public_key: [7_u8; 32],
-            },
-        });
-        let json = serde_json::to_string(&request).unwrap();
-
-        assert!(json.contains("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="));
-        assert!(!json.contains("[7,7,7"));
-        assert_eq!(serde_json::from_str::<Request>(&json).unwrap().version(), 1);
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Request {
-    version: u16,
-    body: RequestBody,
-}
-
-impl Request {
-    pub fn new<T: Into<RequestBody>>(body: T) -> Self {
-        Self {
-            version: PROTOCOL_VERSION,
-            body: body.into(),
-        }
+pub async fn read_frame<T: DeserializeOwned>(stream: &mut UnixStream) -> Result<T> {
+    let mut len = [0_u8; 4];
+    stream
+        .read_exact(&mut len)
+        .await
+        .context("failed to read frame length")?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_FRAME_LEN {
+        bail!("frame length {len} exceeds maximum {MAX_FRAME_LEN}");
     }
 
-    pub fn version(&self) -> u16 {
-        self.version
+    let mut buf = vec![0_u8; len];
+    stream
+        .read_exact(&mut buf)
+        .await
+        .context("failed to read frame")?;
+
+    tracing::trace!("read from socket: {}", String::from_utf8_lossy(&buf));
+
+    serde_json::from_slice(&buf).context("failed to decode frame")
+}
+
+pub async fn write_frame<T: Serialize>(stream: &mut UnixStream, value: &T) -> Result<()> {
+    let buf = serde_json::to_string(value).context("failed to encode frame")?;
+    if buf.len() > MAX_FRAME_LEN {
+        bail!("frame length {} exceeds maximum {MAX_FRAME_LEN}", buf.len());
     }
 
-    pub fn body(self) -> RequestBody {
-        self.body
-    }
-}
+    tracing::trace!("write to socket: {buf}");
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum RequestBody {
-    OpenSession {
-        hello: ClientHelloRequest,
-    },
-    Encrypted {
-        session_id: SessionId,
-        message: EncryptedMessage,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum Response {
-    Ok { body: ResponseBody },
-    Error { code: ErrorCode, message: String },
-}
-
-impl Response {
-    pub fn new(body: ResponseBody) -> Self {
-        Response::Ok { body }
-    }
-
-    pub fn body(self) -> Result<ResponseBody> {
-        match self {
-            Response::Ok { body } => Ok(body),
-            Response::Error { code, message } => {
-                Err(anyhow::anyhow!("daemon returned {code:?}: {message}"))
-            }
-        }
-    }
-
-    pub fn error_code(&self) -> Option<ErrorCode> {
-        if let Response::Error { code, .. } = self {
-            Some(*code)
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum ResponseBody {
-    OpenSession(OpenSessionResponse),
-    Encrypted(EncryptedMessage),
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum ErrorCode {
-    Protocol,
-    SessionNotFound,
-    Crypto,
-    SecretNotFound,
-    SecretService,
-    Internal,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum PlainRequest {
-    Lookup { attributes: Vec<(String, String)> },
-    Ping,
-    CloseSession,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum PlainResponse {
-    Lookup { secret: Secret },
-    Pong,
-    CloseSession,
+    stream
+        .write_all(&(buf.len() as u32).to_be_bytes())
+        .await
+        .context("failed to write frame length")?;
+    stream
+        .write_all(buf.as_bytes())
+        .await
+        .context("failed to write frame")?;
+    stream.flush().await.context("failed to flush frame")?;
+    Ok(())
 }

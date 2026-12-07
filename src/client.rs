@@ -1,11 +1,15 @@
 use anyhow::{Error, Result};
+use chrono::{Local, SecondsFormat};
 
 use crate::{
     crypto::{self, KeyPair, Secret},
     keyring::{self, CachedSession},
     protocol::{
-        ClientHelloRequest, ErrorCode, PlainRequest, PlainResponse, Request, RequestBody, Response,
-        ResponseBody,
+        self,
+        server::{
+            ClientHelloRequest, ErrorCode, PlainRequest, PlainResponse, Request, RequestBody,
+            Response, ResponseBody,
+        },
     },
     socket,
 };
@@ -24,21 +28,26 @@ impl Client {
         keyring::load_session()
     }
 
-    pub fn open_session(&self) -> Result<CachedSession> {
+    pub async fn open_session(&self, name: String) -> Result<CachedSession> {
         keyring::join_anonymous_session_keyring()?;
 
         let key_pair = KeyPair::generate();
-        let mut stream = socket::connect()?;
-        socket::write_frame(
+        let mut stream = socket::connect().await?;
+        protocol::write_frame(
             &mut stream,
             &Request::new(RequestBody::OpenSession {
                 hello: ClientHelloRequest {
                     public_key: *key_pair.public_bytes(),
+                    name,
                 },
             }),
-        )?;
+        )
+        .await?;
 
-        let response: Response = socket::read_frame(&mut stream)?;
+        let fingerprint = key_pair.public_key_fingerprint();
+        println!("Opening a new session:\nclient: {fingerprint}\n");
+
+        let response: Response = protocol::read_frame(&mut stream).await?;
         let session = match response.body()? {
             ResponseBody::OpenSession(session) => session,
             other => anyhow::bail!("unexpected daemon response to OpenSession: {other:?}"),
@@ -59,9 +68,9 @@ impl Client {
         ))
     }
 
-    pub fn lookup(&self, attributes: Vec<(String, String)>) -> Result<Secret> {
+    pub async fn lookup(&self, attributes: Vec<(String, String)>) -> Result<Secret> {
         if let Some(session) = self.cached_session()? {
-            match self.lookup_with_session(&session, attributes.clone()) {
+            match self.lookup_with_session(&session, attributes.clone()).await {
                 Ok(secret) => return Ok(secret),
                 Err(err) if is_stale_session(&err) => {
                     keyring::clear_session()?;
@@ -71,9 +80,16 @@ impl Client {
         }
 
         // open a transient session
-        let session = self.open_session()?;
-        let res = self.lookup_with_session(&session, attributes);
-        if let Err(err) = self.close_cached_session() {
+        let session = self
+            .open_session(format!(
+                "Lookup-{}",
+                Local::now()
+                    .to_utc()
+                    .to_rfc3339_opts(SecondsFormat::Secs, true)
+            ))
+            .await?;
+        let res = self.lookup_with_session(&session, attributes).await;
+        if let Err(err) = self.close_cached_session().await {
             tracing::error!(
                 "failed to close the transient session: {}, error: {err:?}",
                 session.session_id()
@@ -82,12 +98,12 @@ impl Client {
         res
     }
 
-    pub fn keep_alive(&self, session: &CachedSession) -> Result<()> {
-        let mut stream = socket::connect()?;
+    pub async fn keep_alive(&self, session: &CachedSession) -> Result<()> {
+        let mut stream = socket::connect().await?;
         let (req, shared_key) = session.new_request(&PlainRequest::Ping)?;
-        socket::write_frame(&mut stream, &req)?;
+        protocol::write_frame(&mut stream, &req).await?;
 
-        let response: Response = socket::read_frame(&mut stream)?;
+        let response: Response = protocol::read_frame(&mut stream).await?;
         match response.body()? {
             ResponseBody::Encrypted(message) => match shared_key.decrypt(&message)? {
                 PlainResponse::Pong => Ok(()),
@@ -97,14 +113,14 @@ impl Client {
         }
     }
 
-    pub fn close_cached_session(&self) -> Result<()> {
+    pub async fn close_cached_session(&self) -> Result<()> {
         'out: {
             if let Some(session) = self.cached_session()? {
-                let mut stream = socket::connect()?;
+                let mut stream = socket::connect().await?;
                 let (req, shared_key) = session.new_request(&PlainRequest::CloseSession)?;
-                socket::write_frame(&mut stream, &req)?;
+                protocol::write_frame(&mut stream, &req).await?;
 
-                let response: Response = socket::read_frame(&mut stream)?;
+                let response: Response = protocol::read_frame(&mut stream).await?;
                 if let Some(ErrorCode::SessionNotFound) = response.error_code() {
                     break 'out;
                 }
@@ -123,16 +139,16 @@ impl Client {
         keyring::clear_session()
     }
 
-    fn lookup_with_session(
+    async fn lookup_with_session(
         &self,
         session: &CachedSession,
         attributes: Vec<(String, String)>,
     ) -> Result<Secret> {
-        let mut stream = socket::connect()?;
+        let mut stream = socket::connect().await?;
         let (req, shared_key) = session.new_request(&PlainRequest::Lookup { attributes })?;
-        socket::write_frame(&mut stream, &req)?;
+        protocol::write_frame(&mut stream, &req).await?;
 
-        let response: Response = socket::read_frame(&mut stream)?;
+        let response: Response = protocol::read_frame(&mut stream).await?;
         if let Some(ErrorCode::SessionNotFound) = response.error_code() {
             anyhow::bail!(SESSION_NOT_FOUND_MSG)
         }

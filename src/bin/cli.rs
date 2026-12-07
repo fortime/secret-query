@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use chrono::{Local, SecondsFormat};
 use clap::{Parser, Subcommand};
 use hex::ToHex as _;
 use secret_query::{
@@ -10,9 +11,9 @@ use secret_query::{
 use std::{
     env,
     process::{Command as ProcessCommand, ExitStatus},
-    thread,
     time::Duration,
 };
+use tokio::time;
 
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -37,13 +38,18 @@ enum Command {
     },
     /// Open a daemon-backed session and run a command inside its keyring session.
     OpenSession {
+        /// Name of the session
+        #[arg(short, long)]
+        name: Option<String>,
+
         /// Command to run inside the session. Defaults to $SHELL, then /bin/sh.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
 
     let args = Args::parse();
@@ -52,7 +58,7 @@ fn main() -> Result<()> {
     match args.command {
         Command::Lookup { attributes } => {
             let attrs = parse_attributes(attributes)?;
-            let secret = client.lookup(attrs)?;
+            let secret = client.lookup(attrs).await?;
             match SecretString::try_from(secret) {
                 Ok(s) => print!("{}", s.as_str()),
                 Err(err) => {
@@ -62,15 +68,23 @@ fn main() -> Result<()> {
         }
         Command::LookupHex { attributes } => {
             let attrs = parse_attributes(attributes)?;
-            let secret = client.lookup(attrs)?;
+            let secret = client.lookup(attrs).await?;
             print!("{}", secret.data().encode_hex::<String>());
         }
-        Command::OpenSession { command } => {
+        Command::OpenSession { name, command } => {
             keyring::join_anonymous_session_keyring()?;
-            let session = client.open_session()?;
+            let name = name.unwrap_or_else(|| {
+                format!(
+                    "OpenSession-{}",
+                    Local::now()
+                        .to_utc()
+                        .to_rfc3339_opts(SecondsFormat::Secs, true)
+                )
+            });
+            let session = client.open_session(name).await?;
             tracing::info!(session_id = %session.session_id(), "opened secret-query session");
             let exit_code = run_session_command(&session, command);
-            if let Err(err) = client.close_cached_session() {
+            if let Err(err) = client.close_cached_session().await {
                 tracing::error!(error = %err, "failed to close secret-query session");
             }
             std::process::exit(exit_code?);
@@ -96,17 +110,17 @@ fn run_session_command(session: &CachedSession, command: Vec<String>) -> Result<
         .with_context(|| format!("failed to run session command {program}"))?;
 
     let session = session.clone();
-    thread::spawn(move || {
+    tokio::spawn(async move {
         let client = Client::new();
         loop {
-            thread::sleep(KEEP_ALIVE_INTERVAL);
-            if let Err(err) = client.keep_alive(&session) {
+            time::sleep(KEEP_ALIVE_INTERVAL).await;
+            if let Err(err) = client.keep_alive(&session).await {
                 tracing::error!(error = %err, "failed to keep secret-query session alive");
             }
         }
     });
 
-    let status = child.wait().expect("command wasn't running");
+    let status = child.wait().context("failed to wait for session command")?;
     session_exit_code(status)
 }
 
@@ -135,7 +149,9 @@ fn parse_attributes(values: Vec<String>) -> Result<Vec<(String, String)>> {
     }
 
     Ok(values
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| (chunk[0].clone(), chunk[1].clone()))
         .collect())
 }

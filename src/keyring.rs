@@ -5,7 +5,7 @@ use std::{ffi::CString, io::Error as IoError, ptr};
 
 use crate::{
     crypto::{KeyPair, SharedKey},
-    protocol::{PlainRequest, Request, RequestBody, SessionId},
+    protocol::server::{PlainRequest, Request, RequestBody, SessionId},
 };
 
 const KEY_TYPE_USER: &str = "user";
@@ -143,7 +143,7 @@ fn read_user_key(description: &str) -> Result<Option<Vec<u8>>> {
 }
 
 fn write_user_key(description: &str, payload: &[u8]) -> Result<()> {
-    let key_type = CString::new(KEY_TYPE_USER).unwrap();
+    let key_type = CString::new(KEY_TYPE_USER).context("key type contained nul byte")?;
     let description = CString::new(description).context("key description contained nul byte")?;
     let serial = unsafe {
         libc::syscall(
@@ -171,7 +171,7 @@ fn delete_user_key(description: &str) -> Result<()> {
 }
 
 fn search_user_key(description: &str) -> Result<Option<i32>> {
-    let key_type = CString::new(KEY_TYPE_USER).unwrap();
+    let key_type = CString::new(KEY_TYPE_USER).context("key type contained nul byte")?;
     let description = CString::new(description).context("key description contained nul byte")?;
     let serial = unsafe {
         libc::syscall(

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
-use crate::protocol::EncryptedMessage;
+use crate::protocol::server::EncryptedMessage;
 
 #[derive(Clone)]
 pub struct KeyPair {
@@ -167,20 +167,21 @@ mod tests {
     use crate::protocol::PlainRequest;
 
     #[test]
-    fn encrypted_round_trip() {
+    fn encrypted_round_trip() -> anyhow::Result<()> {
         let client = KeyPair::generate();
         let server = KeyPair::generate();
-        let client_key = client.shared_key(server.public_bytes()).unwrap();
-        let server_key = server.shared_key(client.public_bytes()).unwrap();
+        let client_key = client.shared_key(server.public_bytes())?;
+        let server_key = server.shared_key(client.public_bytes())?;
 
         let request = PlainRequest::Lookup {
             attributes: vec![("service".to_string(), "example".to_string())],
         };
 
-        let encrypted = client_key.encrypt(&request).unwrap();
-        let decrypted: PlainRequest = server_key.decrypt(&encrypted).unwrap();
+        let encrypted = client_key.encrypt(&request)?;
+        let decrypted: PlainRequest = server_key.decrypt(&encrypted)?;
 
         assert!(matches!(decrypted, PlainRequest::Lookup { .. }));
+        Ok(())
     }
 
     #[test]
