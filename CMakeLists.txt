@@ -12,10 +12,6 @@ add_custom_target(secret-query-build ALL
             "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}"
             "${CARGO_EXECUTABLE}" build --release
             --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-    BYPRODUCTS
-        "${CARGO_RELEASE_DIR}/secret-query"
-        "${CARGO_RELEASE_DIR}/secret-queryd"
-        "${CARGO_RELEASE_DIR}/secret-queryd-gui"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     USES_TERMINAL
     VERBATIM
@@ -26,7 +22,8 @@ include(GNUInstallDirs)
 install(PROGRAMS
     "${CARGO_RELEASE_DIR}/secret-query"
     "${CARGO_RELEASE_DIR}/secret-queryd"
-    DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    "${CARGO_RELEASE_DIR}/secret-queryd-gui"
+    TYPE BIN
 )
 
 set(SECRET_QUERY_SYSTEMD_USER_DIR
@@ -50,6 +47,18 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/secret-queryd.service"
     "${CMAKE_CURRENT_BINARY_DIR}/secret-queryd-gui.service"
     DESTINATION "${SECRET_QUERY_SYSTEMD_USER_DIR}"
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/pkg/etc/secret-query/allow-client.d/default.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/etc/allow-client.d/default"
+    @ONLY
+)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/etc/allow-client.d/default"
+    DESTINATION "/etc/secret-query/allow-client.d/"
+    PERMISSIONS OWNER_READ GROUP_READ WORLD_READ
 )
 
 install(FILES
