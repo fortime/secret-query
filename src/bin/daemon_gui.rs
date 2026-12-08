@@ -981,6 +981,20 @@ impl Gui {
                 None => {
                     tracing::debug!("server is gone");
                     self.server.take();
+                    let mut task: Option<Task<Message>> = None;
+                    // Close all windows except Main
+                    for (id, window) in &self.windows {
+                        if !matches!(window, &Window::Main(..)) {
+                            if let Some(t) = task {
+                                task = Some(t.chain(window::close(*id)));
+                            } else {
+                                task = Some(window::close(*id));
+                            }
+                        }
+                    }
+                    if let Some(task) = task {
+                        return task;
+                    }
                 }
             },
             Message::ToggleMainWindow => {
@@ -1049,7 +1063,13 @@ impl Gui {
     }
 
     fn view(&self, window_id: WindowId) -> Element<'_, Message> {
-        if let Some(window) = self.windows.get(&window_id) {
+        if self.server.is_none() {
+            widget::container(widget::text("secret-queryd is gone").size(24))
+                .padding(20)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else if let Some(window) = self.windows.get(&window_id) {
             window.view()
         } else {
             widget::container(widget::column![widget::text(format!(
